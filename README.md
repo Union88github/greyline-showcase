@@ -1,40 +1,40 @@
-# Greyline — Systems Showcase
+# Greyline: systems showcase
 
-Greyline is a Half-Life 2 roleplay gamemode for Garry's Mod, built from scratch
-in Lua rather than on top of an existing framework — no DarkRP, no Helix, no
-NutScript. It implements its own module loader, player lifecycle, persistence
-layer, design system, inventory, proximity chat and HUD, across roughly 6,600
-lines of shared/server/client Lua. This repository is a curated excerpt of that
-work.
+Greyline is a Half-Life 2 roleplay gamemode for Garry's Mod. I wrote it from
+scratch in Lua instead of building on DarkRP, Helix or NutScript, which meant
+writing my own module loader, player lifecycle, persistence layer, design
+system, inventory, proximity chat and HUD. It runs to about 6,600 lines of
+shared, server and client Lua.
 
-**The full gamemode is private.** What is here is three systems lifted out of it,
-cleaned of third-party and licensed content, and documented for reading rather
-than for running. The bootstrap, the gamemode manifest, the server tuning
-config, the weapon integration layer and several gameplay systems are
-deliberately not included — this is a portfolio excerpt, not a distribution.
+This repo is not that gamemode. It's three systems pulled out of it, stripped of
+anything I don't have the rights to hand out, and written up so you can read
+them. The full gamemode stays private.
+
+I've left out the bootstrap, the gamemode manifest, the server tuning config,
+the weapon integration layer and most of the gameplay systems. That's on
+purpose. This is meant to be read, not run.
 
 ---
 
-## What is in here
+## What's in here
 
-| Folder | System | Lines | Why it is here |
+| Folder | System | Lines | Why it's here |
 |---|---|---|---|
-| [`00-shared-core/`](00-shared-core/) | Logging & rate limiting | ~86 | The support layer the two server systems sit on |
-| [`01-design-system/`](01-design-system/) | UI token layer | ~200 | Colours, typography, sound and motion as one system |
-| [`02-character-creation/`](02-character-creation/) | Onboarding & persistence | ~1,000 | A server-authoritative lifecycle with SQLite persistence and a hand-built UI |
-| [`03-inventory-system/`](03-inventory-system/) | Slot & weight inventory | ~1,100 | Authoritative mutation, row-per-slot persistence, an allocator with real constraints |
+| [`00-shared-core/`](00-shared-core/) | Logging and rate limiting | ~86 | The support layer the two server systems sit on |
+| [`01-design-system/`](01-design-system/) | UI token layer | ~200 | Colour, type, sound and motion handled as one system |
+| [`02-character-creation/`](02-character-creation/) | Onboarding and persistence | ~1,000 | Server-authoritative lifecycle, SQLite persistence, hand-built UI |
+| [`03-inventory-system/`](03-inventory-system/) | Slot and weight inventory | ~1,100 | Authoritative mutation, row-per-slot persistence, an allocator with real constraints |
 
-Each folder has its own README covering what the system does, the design
-decisions behind it, and what changed between the private build and this excerpt.
+Each folder has its own README covering what the system does, why it's built
+that way, and what I changed between the private build and this excerpt.
 
 ---
 
-## Architecture overview
+## Architecture
 
-Greyline is organised as a flat set of modules loaded by a deterministic staged
-loader. There are three realms — `sh_` shared, `sv_` server, `cl_` client — and a
-module's prefix is the only thing that decides where it runs and whether it is
-sent to clients.
+Greyline is a flat set of modules loaded by a staged loader. Three realms:
+`sh_` shared, `sv_` server, `cl_` client. A module's prefix is the only thing
+deciding where it runs and whether it gets sent to clients.
 
 ```
                         ┌──────────────────┐
@@ -61,10 +61,10 @@ sent to clients.
 
 ### The load order is explicit, not alphabetical
 
-Garry's Mod gives you `file.Find` and nothing else. The loader in the private
-build runs five stages: an explicitly ordered list of core shared modules first,
-then remaining shared, then server, then client, then anything unrecognised as a
-deterministic fallback.
+Garry's Mod hands you `file.Find` and nothing else. No dependency graph, no
+`require`. So the loader runs five stages: an explicit list of core shared
+modules, then whatever shared files are left, then server, then client, then
+anything with an unrecognised prefix as a fallback.
 
 ```lua
 local coreShared = {
@@ -77,16 +77,15 @@ local coreShared = {
 }
 ```
 
-That explicit list is the point. `sh_designsystem` must exist before any `cl_`
-file draws anything; `sh_items` must exist before `sh_inventory` can compute a
-weight. Alphabetical ordering happens to satisfy some of those constraints and
-silently breaks the moment a file is renamed. Encoding the dependency order as
-data makes it reviewable.
+That list is the whole trick. `sh_designsystem` has to exist before any `cl_`
+file draws a pixel. `sh_items` has to exist before `sh_inventory` can work out a
+weight. Sorting alphabetically satisfies some of those constraints by luck, then
+breaks silently the first time someone renames a file. Writing the order down as
+data means you can review it.
 
-### Three realms, one predicate
+### One predicate, two callers
 
-The pattern that recurs across every system here: **validation logic lives in
-the shared realm and is called from both sides.**
+Validation lives in the shared realm and both sides call the same function.
 
 ```
 sh_character.lua : IsValidName()
@@ -95,21 +94,20 @@ sh_character.lua : IsValidName()
       └── server → accept or reject the request                   (truth)
 ```
 
-The client half is pure user experience. Deleting it would change nothing about
-what the server accepts. But because there is exactly one implementation, the
-client's idea of a valid name cannot drift from the server's — which is the
-failure mode you get from writing the check twice.
+The client half is pure UX. Delete it and the server still accepts and rejects
+exactly the same things. But there's only one implementation, so the client's
+idea of a valid name can't drift from the server's. That drift is what you get
+for free when you write the check twice, and it's miserable to track down.
 
 ### Intent in, state out
 
-No client message in this codebase carries game state. Clients send *intent* —
-"use slot 3", "create this character" — and the server responds by mutating its
-own authoritative copy and broadcasting the result. Client-side tables are
-render caches.
+No client message here carries game state. Clients send intent ("use slot 3",
+"create this character") and the server mutates its own copy, then broadcasts
+the result back. Every client-side table is a render cache.
 
-Every client-triggered receiver passes through the rate limiter in
+Every receiver a client can trigger goes through the rate limiter in
 `00-shared-core/` before it touches state or the database, and logs through the
-same structured logger, so a live server produces a greppable audit trail:
+same structured logger. A live server produces something you can actually grep:
 
 ```
 [Greyline][Inventory][STEAM_0:1:12345][Jane Doe][inv_give] slot=3 item=bandage target=STEAM_0:0:6789
@@ -118,44 +116,47 @@ same structured logger, so a live server produces a greppable audit trail:
 
 ### Persistence
 
-Both persistent systems use Garry's Mod's built-in `sql.*` API (file-local
-SQLite — there is no external database and no connection string). Both wrap
-every query in a helper that distinguishes `false` (error) from `nil` (no rows)
-and attaches subsystem, SteamID and logical operation to any failure. The
-character table performs a runtime schema migration via `PRAGMA table_info`, so
-a new build can be dropped onto a running server with no migration step.
+Both persistent systems use Garry's Mod's built-in `sql.*` API. That's
+file-local SQLite, so there's no external database and no connection string
+anywhere in this repo.
+
+Both wrap every query in a helper that tells `false` (the query failed) apart
+from `nil` (the query worked and matched nothing). Conflating those two is how
+you get silent data loss, and the API makes it easy to do by accident. Failures
+carry the subsystem, the SteamID and the operation that failed.
+
+The character table migrates itself at boot: it reads `PRAGMA table_info` and
+adds whatever columns are missing. A new build can go onto a running server with
+no migration step.
 
 ---
 
-## What is deliberately not here
+## What I left out
 
-- **The bootstrap** — `init.lua`, `cl_init.lua`, `shared.lua`, `greyline.txt`.
-  The loader is quoted above; the runnable skeleton is not included.
-- **Server tuning config** — movement speeds, stamina curves, fall-damage
-  constants, rate-limit windows.
-- **Weapon integration** — the ARC9 resolver layer and its Workshop
-  dependencies. Third-party addon coupling, not my code to redistribute.
-- **Third-party libraries** — the vendored leg-rendering system belongs to its
-  authors.
-- **Everything referencing Half-Life 2 assets** — model paths, sound paths, and
-  the voice-line system. Model and sound paths in the surviving files have been
-  replaced with placeholders; the mechanisms around them are unchanged.
-- **Font binaries** — the UI is designed around Inter (SIL OFL 1.1); supply it
-  yourself if you want to run any of this.
+- The bootstrap: `init.lua`, `cl_init.lua`, `shared.lua`, `greyline.txt`. The
+  loader is quoted above, but the runnable skeleton isn't here.
+- Server tuning config. Movement speeds, stamina curves, fall-damage constants,
+  rate-limit windows.
+- The weapon integration layer and its Workshop dependencies. Someone else's
+  addon, not mine to hand out.
+- The vendored leg-rendering library, which belongs to its authors.
+- Anything pointing at Half-Life 2 assets. Model and sound paths in the
+  surviving files are placeholders; the mechanisms around them are untouched.
+- Font binaries. The UI is built around Inter (SIL OFL 1.1), so bring your own.
 
-Nothing in this repository will start a server, and that is intentional.
+Nothing here will start a server. That's the point.
 
 ---
 
-## Reading order
+## Where to start
 
-If you have five minutes, read [`01-design-system/`](01-design-system/) — it is
-one self-contained file and it shows how the whole UI is held together.
+Five minutes: read [`01-design-system/`](01-design-system/). One file, and it
+shows how the rest of the UI holds together.
 
-If you have twenty, read [`02-character-creation/`](02-character-creation/)
-front to back. It is the most complete vertical slice: shared validation,
+Twenty: read [`02-character-creation/`](02-character-creation/) end to end. It's
+the most complete slice of the codebase, with shared validation, a
 server-authoritative state machine, SQLite persistence with a live migration,
-and a hand-built UI that never derives from `DFrame`.
+and a UI that never touches `DFrame`.
 
 ---
 
